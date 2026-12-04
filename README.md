@@ -142,6 +142,7 @@ HE capability advertisement and parsing improvements build upon [DurkaEbanaya's 
 
 The complete experimental project remains available separately on the [ReAWDL full-source branch](https://github.com/maddog860/ReAWDL-Sonoma/tree/reawdl-pr1062-full).
 
+Artificial Intelligence: Code was written by AI, tested by a human.
 ## License
 
 This fork retains the original itlwm project's license and applicable firmware licensing requirements.
