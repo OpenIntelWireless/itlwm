@@ -108,9 +108,35 @@ This branch does not add experimental AWDL, AirDrop, or peer-to-peer functionali
 
 Additional testing across supported Intel adapters, routers, macOS releases, and sleep/wake scenarios is encouraged.
 
+## Intel Bluetooth kexts (Intel USB controllers, incl. AX210)
+
+This branch also ships cleaned and hardened builds of the two Intel Bluetooth kexts under `intel-bluetooth/`:
+
+- `IntelBTPatcher.kext` — HCI command patching and USB transport support.
+- `IntelBluetoothFirmware.kext` — firmware loader for Intel Bluetooth USB controllers (e.g. AX210 `8087:0032`).
+
+Requirements: [Lilu](https://github.com/acidanthera/Lilu) and [BlueToolFixup](https://github.com/acidanthera/BlueToolFixup) (acidanthera) — referenced, not bundled. Full SIP; no Secure Boot relaxation. Binary UUIDs/SHA-256 and full details are in [CHANGELOG.md](CHANGELOG.md).
+
+### What this release adds
+
+- First shipped security fixes (F1–F4, G1–G3): bounds validation on all firmware/DDC/TLV parse paths, an async USB completion fence, and retire-after-final-wakeup ordering in the interrupt handler. Previously released binaries did not contain these fixes. See [CHANGELOG.md](CHANGELOG.md).
+- Guardrails: generation-scoped transport state — a re-enumerated USB device starts a fresh generation, and stale pipes/completions from a previous attachment cannot mutate the new one.
+
+### Known issue — stale Bluetooth after natural (software) sleep
+
+After a wake from software sleep where the system Bluetooth daemon survives, the USB controller re-enumerates and firmware reloads correctly, but macOS may not re-initialize its transport, leaving Bluetooth (especially A2DP audio) stale. Clamshell-lid wakes self-heal automatically in ~17 s with no user action. Workaround for software-sleep stale state: toggle Bluetooth off then on in System Settings, or run `killall bluetoothd` in Terminal. Wi-Fi is unaffected.
+
+### Design limitations (by choice)
+
+The kexts are event-driven only. They deliberately contain no watchdog/polling loop, no userspace recovery service, no artificial delays, and no bluetoothd patches — for example the rejected pattern `on wake: sleep 4; toggle Bluetooth power off/on`, which is a watchdog plus a power toggle plus a fixed delay and is exactly the kind of non-native recovery these kexts avoid. Apple's native USB reacquisition is preserved; the kexts only make the controller freshly initialized and ready when it happens.
+
 ## Credits
 
 Based on the original [OpenIntelWireless/itlwm](https://github.com/OpenIntelWireless/itlwm) project.
+
+The Bluetooth kexts are based on [OpenIntelWireless/IntelBluetoothFirmware](https://github.com/OpenIntelWireless/IntelBluetoothFirmware) (zxystd) and require acidanthera's Lilu and BlueToolFixup.
+
+Wi-Fi work: [laobamac's itlwm / AirportItlwm](https://github.com/laobamac/itlwm). The Bluetooth transport generation-validity method follows the "laobamac method" — see [this itlwm PR diff](https://github.com/laobamac/itlwm/pull/11/changes/234093f2bb5e501612980e67d98d4ed51f9adb86..0038fe7237faa863258df292f04be2bb2b42c5ee); inspiration only, no code borrowed.
 
 HE capability advertisement and parsing improvements build upon [DurkaEbanaya's PR #1060](https://github.com/OpenIntelWireless/itlwm/pull/1060), with additional HE rate handling and firmware-rate-reporting changes.
 
