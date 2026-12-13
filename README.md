@@ -90,7 +90,7 @@ Optional behaviors: use `-btleadvlocalkeys -btleadvirklist` together for the Ins
 
 What each boot flag does:
 
-**Experimental flags introduced with ForbiddenItlwm 0.7.0-beta.1 related merged commits**
+**Experimental flags introduced since ForbiddenItlwm 0.7.0-beta.1 and until 0.7.0-beta.4 related merged commits**
 
 | Flag | Effect | Try it if |
 | --- | --- | --- |
@@ -99,6 +99,7 @@ What each boot flag does:
 | `-itlawdlamsdurx` | Accepts packed frames (A-MSDU) from Apple devices sending to the Mac | You'd like to compare iPhone → Mac speed with and without it |
 | `-itlawdlamsdutx` | **New**: the Mac packs two packets into one frame when it sends to a device that agreed to it | You'd like to compare Mac → iPhone speed with and without it |
 | `-itlwmwpa3` | **New**: Joins WPA3 networks (SAE with H2E) | Your network uses WPA3 |
+| `-btleadvlocalkeys -btleadvirklist' | 	 Instant Hotspot: join the iPhone's hotspot from the Wi-Fi menu. Use both together. From this beta, -btleadvirklist also lets Bluetooth mice and keyboards that reconnect with their public address back in | You use Instant Hotspot. Tested on Tahoe; on Sequoia and Sonoma, please report
 
 **Note**
 If you are using IntelBTUnified.kext from  [laguillo](https://github.com/laguillo/IntelBTUnified) to replace IntelBluetoothFirmware.kext and BlueToolFixup.kext and will be loading the IntelBTPatcher.kext that you obtain from this fork, you need to add -ibtupatchoff to your boot args. This boot flag	disables only the IntelBTPatcher part (the HCI hook that sends the random BLE address) of IntelBTUnified. 
