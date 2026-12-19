@@ -32,6 +32,7 @@ public:
     static ItlDmaArena *create(IOPCIDevice *device, IOService *owner, uint8_t bits);
     bool allocate(uint32_t size, uint32_t alignment, ItlDmaBuffer &buffer);
     void deallocate(ItlDmaBuffer &buffer);
+    void retire(ItlDmaBuffer &buffer);
     void deferRecycling();
     void reclaim();
     void destroy();

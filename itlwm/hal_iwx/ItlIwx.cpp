@@ -3520,6 +3520,22 @@ iwx_dma_contig_free(struct iwx_dma_info *dma)
     dma->vaddr = NULL;
 }
 
+void ItlIwx::
+iwx_dma_contig_retire(struct iwx_dma_info *dma)
+{
+#ifdef AIRPORT_VTD
+    if (!dma)
+        return;
+    if (dma->mapping.arena)
+        dma->mapping.arena->retire(dma->mapping);
+    dma->vaddr = nullptr;
+    dma->paddr = 0;
+    dma->size = 0;
+#else
+    (void)dma;
+#endif
+}
+
 /**
  * struct iwl_rx_transfer_desc - transfer descriptor
  * @addr: ptr to free buffer start address
@@ -4389,8 +4405,11 @@ iwx_stop_device(struct iwx_softc *sc)
 #ifdef AIRPORT_VTD
     sc->sc_pcitag->setBusMasterEnable(false);
     iwx_reset_rx_ring(sc, &sc->rxq);
-    for (qid = 0; qid < nitems(sc->txq); qid++)
+    for (qid = 0; qid < nitems(sc->txq); qid++) {
         iwx_reset_tx_ring(sc, &sc->txq[qid]);
+        if (qid > IWX_QID_MGMT)
+            iwx_free_tx_ring(sc, &sc->txq[qid]);
+    }
 #endif
 
     /*
@@ -4886,11 +4905,8 @@ fail:
         awdlCoexQueueStage = failureStage;
     if (stationId == IWX_MONITOR_STA_ID)
         awdlLog("queue allocation failure stage %s error %d\n", failureStage, err);
-#ifdef AIRPORT_VTD
-    if (submitted)
-        sc->sc_dmat->deferRecycling();
-#endif
     iwx_free_resp(sc, &hcmd);
+    bool fwQueueDisabled = false;
     if (fwQueueEnabled && enableGen == sc->sc_generation &&
         !(sc->sc_flags & (IWX_FLAG_SHUTDOWN | IWX_FLAG_HW_ERR))) {
         if (tid >= 0 && tid < 16)
@@ -4908,10 +4924,20 @@ fail:
                 .flags = IWX_CMD_WANT_RESP,
                 .resp_pkt_len = sizeof(*pkt) + sizeof(*resp),
             };
-            if (iwx_send_cmd(sc, &disableHcmd) == 0)
+            if (iwx_send_cmd(sc, &disableHcmd) == 0) {
+                fwQueueDisabled = disableHcmd.resp_pkt &&
+                    !(disableHcmd.resp_pkt->hdr.group_id & IWX_CMD_FAILED_MSK);
                 iwx_free_resp(sc, &disableHcmd);
+            }
         }
     }
+#ifdef AIRPORT_VTD
+    if (submitted && !fwQueueDisabled) {
+        // Firmware may still own these two addresses; retire only these buffers.
+        iwx_dma_contig_retire(&ring->desc_dma);
+        iwx_dma_contig_retire(&ring->bc_tbl);
+    }
+#endif
 #ifndef AIRPORT_VTD
     iwx_reset_tx_ring(sc, ring);
 #endif
@@ -10399,6 +10425,8 @@ awdlCoexBaRemovePeer(struct iwx_softc *sc, ItlAWDL::PeerSlot &awdlPeer)
     if (txQueue >= 0 && txQueue < int(nitems(sc->txq)) && !flushErr && !rmErr) {
         awdlCoexBaTxResetting = txQueue;
         iwx_reset_tx_ring(sc, &sc->txq[txQueue]);
+        if (txQueue > IWX_QID_MGMT)
+            iwx_free_tx_ring(sc, &sc->txq[txQueue]);
         awdlCoexBaTxResetting = -1;
     }
     if (flushErr || rmErr)
@@ -21017,6 +21045,8 @@ awdlCh6TxTeardown(struct iwx_softc *sc)
     if (awdlCh6TxQueue >= 0 && awdlCh6TxQueue < int(nitems(sc->txq))) {
         if (!flushErr && !rmErr) {
             iwx_reset_tx_ring(sc, &sc->txq[awdlCh6TxQueue]);
+            if (awdlCh6TxQueue > IWX_QID_MGMT)
+                iwx_free_tx_ring(sc, &sc->txq[awdlCh6TxQueue]);
             awdlCh6TxQueue = -1;
         } else {
             // The firmware may still own the queue: keep its number reserved (and its completions handled) and
@@ -22469,6 +22499,8 @@ awdlCoexTxSetup(struct iwx_softc *sc)
                     awdlCoexOrphanGen = gen;
                 } else {
                     iwx_reset_tx_ring(sc, &sc->txq[queue]);
+                    if (queue > IWX_QID_MGMT)
+                        iwx_free_tx_ring(sc, &sc->txq[queue]);
                 }
             }
         }
@@ -22510,9 +22542,11 @@ awdlCoexTxTeardown(struct iwx_softc *sc)
     // Only when the firmware has let go of the queue is the ring freed here, with its node references.
     // Otherwise it is kept as an orphan: a late completion or a later reset still knows it is ours.
     if (awdlCoexQueue >= 0 && awdlCoexQueue < int(nitems(sc->txq))) {
-        if (!flushErr && !rmErr)
+        if (!flushErr && !rmErr) {
             iwx_reset_tx_ring(sc, &sc->txq[awdlCoexQueue]);
-        else {
+            if (awdlCoexQueue > IWX_QID_MGMT)
+                iwx_free_tx_ring(sc, &sc->txq[awdlCoexQueue]);
+        } else {
             awdlCoexOrphanQueue = awdlCoexQueue;
             awdlCoexOrphanGen = gen;
         }
