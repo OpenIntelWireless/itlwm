@@ -204,8 +204,8 @@ We only accept bug reports in GitHub Issues, before opening an issue, you're rec
 - [kgp](https://github.com/kgp-macPro) for developing a solution to use Airportitlwm kext with AppleVTD enabled supported by YBronst which was studied and leveraged to kickstart this repository
 - [deeveedee](https://github.com/deeveedee-git) for contributing to the first release by updating the code to fix a race condition and enabling AX201 kext support.
 - [retropineaple](https://github.com/retropineaple) for enabling Airdrop in Intel wifi+bluetooth cards in [ForbiddenItlwm](https://github.com/retropineaple/ForbiddenItlwm)
-- OpenAI ChatGPT: research and architecture collaboration, evidence analysis, test strategy, independent source review and technical documentation.
-- Anthropic Claude: research and architecture collaboration, evidence analysis, test strategy, and independent source review.
+- OpenAI ChatGPT: research and architecture collaboration, evidence analysis, test strategy, draft patches, independent source review and technical documentation.
+- Anthropic Claude: research and architecture collaboration, evidence analysis, test strategy, draft patches, and independent source review.
 
 ## Acknowledgements
 
