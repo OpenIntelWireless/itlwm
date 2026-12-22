@@ -54,6 +54,7 @@ constexpr VerifiedBuild kVerifiedBuilds[] = {
     {"24H230", "xnu-11417.140.69.713.47~2/RELEASE_X86_64"},   // macOS 15.8.2
     {"24H232", "xnu-11417.140.69.713.47~2/RELEASE_X86_64"},   // macOS 15.8.2
     {"24H241", "xnu-11417.140.69.713.47~2/RELEASE_X86_64"},   // macOS 15.8.3
+    {"24H326", "xnu-11417.140.69.714.21~3/RELEASE_X86_64"},   // macOS 15.8.4
 };
 // Later 15.8.x updates: same kernel train, not checked offline.
 constexpr const char *kExpectedKernelPrefix = "xnu-11417.140.69.71";
