@@ -4690,7 +4690,11 @@ iwx_load_firmware(struct iwx_softc *sc)
 //    for (w = 0; !sc->sc_uc.uc_intr && w < 10; w++) {
 //        err = tsleep_nsec(&sc->sc_uc, 0, "iwxuc", MSEC_TO_NSEC(100));
 //    }
-    err = tsleep_nsec(&sc->sc_uc, 0, "iwxuc", SEC_TO_NSEC(1));
+    err = 0;
+    if (!sc->sc_uc.uc_intr)
+        err = tsleep_nsec(&sc->sc_uc, 0, "iwxuc", SEC_TO_NSEC(2));
+    if (sc->sc_uc.uc_intr)
+        err = 0;
     if (err || !sc->sc_uc.uc_ok) {
         if (iwx_nic_lock(sc)) {
             XYLog("SecBoot CPU1 Status: 0x%x, CPU2 Status: 0x%x\n",
@@ -4872,9 +4876,11 @@ iwx_run_init_mvm_ucode(struct iwx_softc *sc, int readnvm)
 //        if (err)
 //            return err;
 //    }
-    err = tsleep_nsec(&sc->sc_init_complete, 0, "iwxinit", SEC_TO_NSEC(2));
-    if (err) {
-        return err;
+    while ((sc->sc_init_complete & wait_flags) != wait_flags) {
+        err = tsleep_nsec(&sc->sc_init_complete, 0, "iwxinit", SEC_TO_NSEC(2));
+        /* The notification may arrive just before we go to sleep. */
+        if (err && (sc->sc_init_complete & wait_flags) != wait_flags)
+            return err;
     }
 
     if (readnvm) {
@@ -9735,6 +9741,7 @@ iwx_newstate(struct ieee80211com *ic, enum ieee80211_state nstate, int arg)
      */
     if (sc->ns_nstate == nstate && nstate != IEEE80211_S_SCAN &&
         nstate != IEEE80211_S_AUTH)
+        return 0;
     
     if (ic->ic_state == IEEE80211_S_RUN) {
         if (nstate == IEEE80211_S_SCAN) {
@@ -10256,16 +10263,16 @@ iwx_init(struct _ifnet *ifp)
      * ieee80211_begin_scan() ends up scheduling iwx_newstate_task().
      * Wait until the transition to SCAN state has completed.
      */
-    do {
+    while (ic->ic_state != IEEE80211_S_SCAN) {
         err = tsleep_nsec(&ic->ic_state, PCATCH, "iwxinit",
             SEC_TO_NSEC(1));
         if (generation != sc->sc_generation)
             return ENXIO;
-        if (err) {
+        if (err && ic->ic_state != IEEE80211_S_SCAN) {
             iwx_stop(ifp);
             return err;
         }
-    } while (ic->ic_state != IEEE80211_S_SCAN);
+    }
     
     return 0;
 }
@@ -13177,6 +13184,7 @@ iwx_init_task(void *arg1)
     int s = splnet();
     int generation = sc->sc_generation;
     int fatal = (sc->sc_flags & (IWX_FLAG_HW_ERR | IWX_FLAG_RFKILL));
+    int err = 0, tries;
     
     //    rw_enter_write(&sc->ioctl_rwl);
     if (generation != sc->sc_generation) {
@@ -13190,8 +13198,17 @@ iwx_init_task(void *arg1)
     else
         sc->sc_flags &= ~IWX_FLAG_HW_ERR;
     
-    if (!fatal && (ifp->if_flags & (IFF_UP | IFF_RUNNING)) == IFF_UP)
-        that->iwx_init(ifp);
+    /* One failed start must not leave Wi-Fi down until it is toggled. */
+    for (tries = 0; !fatal && tries < 3 &&
+         (ifp->if_flags & (IFF_UP | IFF_RUNNING)) == IFF_UP; tries++) {
+        err = that->iwx_init(ifp);
+        if (!err || err == ENXIO)
+            break;
+        XYLog("%s: init failed %d\n", DEVNAME(sc), err);
+    }
+    /* Otherwise enable() believes that we are up and never tries again. */
+    if (err && err != ENXIO)
+        ifp->if_flags &= ~IFF_UP;
     
     //    rw_exit(&sc->ioctl_rwl);
     splx(s);
@@ -13243,9 +13260,8 @@ iwx_activate(struct iwx_softc *sc, int act)
                       DEVNAME(sc));
             break;
         case DVACT_WAKEUP:
-            /* Hardware should be up at this point. */
-            if (iwx_set_hw_ready(sc))
-                task_add(systq, &sc->init_task);
+            /* iwx_init() prepares the hardware again if it is not ready yet. */
+            task_add(systq, &sc->init_task);
             break;
     }
     
