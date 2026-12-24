@@ -1662,7 +1662,7 @@ ieee80211_recv_probe_resp(struct ieee80211com *ic, mbuf_t m,
     const struct ieee80211_frame *wh;
     const u_int8_t *frm, *efrm;
     const u_int8_t *tstamp, *ssid, *rates, *xrates, *edcaie, *wmmie;
-    const u_int8_t *rsnie, *wpaie, *htcaps, *htop;
+    const u_int8_t *rsnie, *wpaie, *htcaps, *htop, *dsparms;
     const uint8_t *csa;
     const uint8_t *vhtcap;
     const uint8_t *vhtopmode;
@@ -1708,7 +1708,7 @@ ieee80211_recv_probe_resp(struct ieee80211com *ic, mbuf_t m,
     capinfo = LE_READ_2(frm); frm += 2;
     
     ssid = rates = xrates = edcaie = wmmie = rsnie = wpaie = csa = vhtcap = vhtopmode = hecap = heopmode = NULL;
-    htcaps = htop = NULL;
+    htcaps = htop = dsparms = NULL;
     if (rxi->rxi_chan)
          bchan = rxi->rxi_chan;
      else
@@ -1737,6 +1737,7 @@ ieee80211_recv_probe_resp(struct ieee80211com *ic, mbuf_t m,
                     break;
                 }
                 chan = frm[2];
+                dsparms = frm;
                 break;
             case IEEE80211_ELEMID_XRATES:
                 xrates = frm;
@@ -1764,7 +1765,14 @@ ieee80211_recv_probe_resp(struct ieee80211com *ic, mbuf_t m,
                 htcaps = frm;
                 break;
             case IEEE80211_ELEMID_HTOP:
+                if (frm[1] < 1) {
+                    ic->ic_stats.is_rx_elem_toosmall++;
+                    break;
+                }
                 htop = frm;
+                /* 5 GHz APs often send no DS params, only the primary channel. */
+                if (dsparms == NULL)
+                    chan = frm[2];
                 break;
             case IEEE80211_ELEMID_TIM:
                 if (frm[1] > 3) {
@@ -1850,7 +1858,7 @@ ieee80211_recv_probe_resp(struct ieee80211com *ic, mbuf_t m,
         chan != bchan)) {
         /*
          * Frame was received on a channel different from the
-         * one indicated in the DS params element id;
+         * one indicated in the DS params or HT operation element;
          * silently discard it.
          *
          * NB: this can happen due to signal leakage.
