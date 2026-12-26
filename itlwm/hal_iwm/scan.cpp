@@ -983,6 +983,7 @@ iwm_scan(struct iwm_softc *sc)
         ieee80211_setmode(ic, IEEE80211_MODE_AUTO);
 
     sc->sc_flags |= IWM_FLAG_SCANNING;
+    sc->sc_scan_watch.begin(false);
     if (ifp->if_flags & IFF_DEBUG)
         XYLog("%s: %s -> %s\n", ifp->if_xname,
               ieee80211_state_name[ic->ic_state],
@@ -1019,6 +1020,7 @@ iwm_bgscan(struct ieee80211com *ic)
     }
 
     sc->sc_flags |= IWM_FLAG_BGSCAN;
+    sc->sc_scan_watch.begin(true);
     return 0;
 }
 

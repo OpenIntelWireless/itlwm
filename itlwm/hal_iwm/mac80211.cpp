@@ -124,9 +124,11 @@
 #include <IOKit/IOCommandGate.h>
 #include <net80211/ieee80211_priv.h>
 #include "rs.h"
+#include <FirmwareStart.hpp>
 
 #ifdef IWM_DEBUG
-int iwm_debug = 1;
+// Off unless itlwm_debug=<level> or -itlwmdebug is in the boot args (see ItlIwm::attach).
+int iwm_debug = 0;
 #endif
 
 int ItlIwm::
@@ -2313,6 +2315,10 @@ iwm_auth(struct iwm_softc *sc)
 
     splassert(IPL_NET);
 
+    // As in iwx_auth: the new access point's sequence numbers start fresh, and 0 is a valid one.
+    memset(in->dup_data.last_seq, 0xff, sizeof(in->dup_data.last_seq));
+    memset(in->dup_data.last_sub_frame, 0, sizeof(in->dup_data.last_sub_frame));
+
     in->in_ni.ni_chw = IEEE80211_CHAN_WIDTH_20_NOHT;
     in->in_ni.ni_flags &= ~(IEEE80211_NODE_HT |
                             IEEE80211_NODE_QOS |
@@ -3200,6 +3206,67 @@ iwm_newstate(struct ieee80211com *ic, enum ieee80211_state nstate, int arg)
     return 0;
 }
 
+// The watchdog queues this for a scan that has run too long, and again when the next one is due (ScanWatch.hpp).
+// It runs on the queue that starts the scans.
+void ItlIwm::
+iwm_scan_task(void *arg)
+{
+    struct iwm_softc *sc = (struct iwm_softc *)arg;
+    ItlIwm *that = container_of(sc, ItlIwm, com);
+    struct ieee80211com *ic = &sc->sc_ic;
+    auto &watch = sc->sc_scan_watch;
+    const int generation = sc->sc_generation;
+    int err, s = splnet();
+
+    if (sc->sc_flags & IWM_FLAG_SHUTDOWN) {
+        splx(s);
+        return;
+    }
+    if ((sc->sc_flags & (IWM_FLAG_SCANNING | IWM_FLAG_BGSCAN)) == 0) {
+        if (watch.startDue && ic->ic_state == IEEE80211_S_SCAN && sc->ns_nstate == IEEE80211_S_SCAN)
+            ic->ic_newstate(ic, IEEE80211_S_SCAN, -1);
+        else
+            watch.startDue = false;
+        splx(s);
+        return;
+    }
+    // It may have ended just now, and the next one is running.
+    if (!watch.stuck()) {
+        splx(s);
+        return;
+    }
+    const bool background = (sc->sc_flags & IWM_FLAG_SCANNING) == 0;
+    XYLog("%s: %s scan never ended, stopping it\n", DEVNAME(sc), background ? "background" : "foreground");
+    err = that->iwm_scan_abort(sc);
+    if (generation != sc->sc_generation || (sc->sc_flags & IWM_FLAG_SHUTDOWN)) {
+        splx(s);
+        return;
+    }
+    if (err == EBUSY && !isset(sc->sc_enabled_capa, IWM_UCODE_TLV_CAPA_UMAC_SCAN)) {
+        // Older firmware's answer when it has no scan to stop.
+        sc->sc_flags &= ~(IWM_FLAG_SCANNING | IWM_FLAG_BGSCAN);
+        err = 0;
+    }
+    // While associated macOS asks for the next scan itself, and is refused as long as this flag is set.
+    if (background)
+        ic->ic_flags &= ~(IEEE80211_F_BGSCAN | IEEE80211_F_DISABLE_BG_AUTO_CONNECT);
+    watch.stop(background, err != 0);
+    that->iwm_scan_publish(sc);
+    if (err)
+        task_add(systq, &sc->init_task);
+    splx(s);
+}
+
+void ItlIwm::
+iwm_scan_publish(struct iwm_softc *sc)
+{
+    const auto &watch = sc->sc_scan_watch;
+    char text[96];
+    snprintf(text, sizeof(text), "stopped=%u background=%u errors=%u restarted=%u finished=%u",
+             watch.stopped, watch.background, watch.errors, watch.restarted, watch.finished);
+    getController()->setProperty("ItlwmScanStuck", text);
+}
+
 void ItlIwm::
 iwm_endscan(struct iwm_softc *sc)
 {
@@ -3216,6 +3283,8 @@ iwm_endscan(struct iwm_softc *sc)
         return;
 
     sc->sc_flags &= ~(IWM_FLAG_SCANNING | IWM_FLAG_BGSCAN);
+    if (sc->sc_scan_watch.end())
+        iwm_scan_publish(sc);
     ieee80211_end_scan(&ic->ic_if);
 }
 
@@ -3721,6 +3790,8 @@ iwm_stop(struct _ifnet *ifp)
     /* Cancel scheduled tasks and let any stale tasks finish up. */
     task_del(systq, &sc->init_task);
     iwm_del_task(sc, sc->sc_nswq, &sc->newstate_task);
+    iwm_del_task(sc, sc->sc_nswq, &sc->scan_task);
+    sc->sc_scan_watch.reset();
     iwm_del_task(sc, systq, &sc->ba_task);
     iwm_del_task(sc, systq, &sc->mac_ctxt_task);
     iwm_del_task(sc, systq, &sc->chan_ctxt_task);
@@ -3794,6 +3865,9 @@ iwm_watchdog(struct _ifnet *ifp)
     int i;
 
     ifp->if_timer = 0;
+
+    if (sc->sc_scan_watch.second((sc->sc_flags & (IWM_FLAG_SCANNING | IWM_FLAG_BGSCAN)) != 0))
+        that->iwm_add_task(sc, sc->sc_nswq, &sc->scan_task);
 
     /*
      * We maintain a separate timer for each Tx queue because
@@ -4490,14 +4564,25 @@ iwm_preinit(struct iwm_softc *sc)
         return 0;
     }
 
-    err = iwm_start_hw(sc);
-    if (err) {
-        XYLog("%s: could not initialize hardware\n", DEVNAME(sc));
-        return err;
-    }
+    const int generation = sc->sc_generation;
+    for (unsigned tries = 1;; ++tries) {
+        err = iwm_start_hw(sc);
+        if (err) {
+            XYLog("%s: could not initialize hardware\n", DEVNAME(sc));
+            return err;
+        }
 
-    err = iwm_run_init_mvm_ucode(sc, 1);
-    iwm_stop_device(sc);
+        err = iwm_run_init_mvm_ucode(sc, 1);
+        iwm_stop_device(sc);
+        if (err) {
+            // On the PCI device, which stays in the registry when the attach fails.
+            XYLog("%s: firmware start %u failed, error %d\n", DEVNAME(sc), tries, err);
+            sc->sc_pcitag->setProperty("ItlwmFirmwareStartFailures", tries, 32);
+            sc->sc_pcitag->setProperty("ItlwmFirmwareStartError", uint32_t(err), 32);
+        }
+        if (!FirmwareStart::tryAgain(err, tries, generation != sc->sc_generation))
+            break;
+    }
     if (err)
         return err;
 
@@ -4959,6 +5044,7 @@ iwm_attach(struct iwm_softc *sc, struct pci_attach_args *pa)
     }
     task_set(&sc->init_task, iwm_init_task, sc, "init_task");
     task_set(&sc->newstate_task, iwm_newstate_task, sc, "newstate_task");
+    task_set(&sc->scan_task, iwm_scan_task, sc, "scan_task");
     task_set(&sc->ba_task, iwm_ba_task, sc, "ba_task");
     task_set(&sc->mac_ctxt_task, iwm_mac_ctxt_task, sc, "mac_ctxt_task");
     task_set(&sc->chan_ctxt_task, iwm_chan_ctxt_task, sc, "chan_ctxt_task");
@@ -5171,7 +5257,8 @@ iwm_ba_task(void *arg)
         }
     }
 
-    for (tid = 0; tid < IWM_MAX_TID_COUNT && !err; tid++) {
+    // A receive session's error says nothing about the send sessions. One left unopened here is not asked for again.
+    for (tid = 0; tid < IWM_MAX_TID_COUNT; tid++) {
         if (sc->sc_flags & IWM_FLAG_SHUTDOWN)
             break;
         struct ieee80211_tx_ba *ba = &ni->ni_tx_ba[tid];

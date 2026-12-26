@@ -387,6 +387,8 @@ public:
     static void    iwm_newstate_task(void *);
     static int    iwm_newstate(struct ieee80211com *, enum ieee80211_state, int);
     void    iwm_endscan(struct iwm_softc *);
+    static void    iwm_scan_task(void *);
+    void    iwm_scan_publish(struct iwm_softc *);
     void    iwm_fill_sf_command(struct iwm_softc *, struct iwm_sf_cfg_cmd *,
                                 struct ieee80211_node *);
     int    iwm_sf_config(struct iwm_softc *, int);

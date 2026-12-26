@@ -77,6 +77,17 @@ struct CacheStations {
             dropWant(mac);
             return;
         }
+        want(mac, now);
+    }
+
+    // The driver took the station of a peer macOS still holds in its cache (a move of the listener): the peer is wanted
+    // again, so it gets a new station without waiting for macOS, which doesn't know.
+    void lost(const PeerSlot &slot, uint64_t now) {
+        if (slot.added && slot.macCached && usable(slot.addr))
+            want(slot.addr, now);
+    }
+
+    void want(const uint8_t *mac, uint64_t now) {
         Want *w = findWant(mac);
         for (unsigned i = 0; !w && i < kWants; ++i)
             if (!wants[i].used)

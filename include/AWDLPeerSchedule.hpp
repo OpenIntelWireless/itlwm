@@ -105,12 +105,24 @@ struct PeerSchedule {
     // iface161 (-itlawdlcoexcalwait turns it off): the entry is the extended AW number modulo 16, offset 0,
     // as the wire format defines and as every calibration and the phone's own per-entry receive counts
     // found. Pauses and holds may use that before 300 frames have calibrated it. The same check that
-    // revokes a calibration refutes the assumption; it then waits for a calibration or a new anchor.
+    // revokes a calibration refutes the assumption; it then waits for a calibration, a new anchor, or one full
+    // sequence in which the peer's frames no longer contradict it. It used to wait for a new anchor however long
+    // that took: on 2026-12-20 the last frames of a receive refuted it, and 12 s later the Mac's own send ran
+    // without pauses, with frames going out while the iPhone was away, and the firmware sent nothing from a full
+    // queue for 1.6 s.
     bool assumeZero;  // Policy, kept across reset().
     bool refuted;
     uint32_t refutations;
+    uint64_t refutedUS;  // Start of the sequence being checked while refuted.
 
-    void reset() { const bool a = assumeZero; memset(this, 0, sizeof(*this)); assumeZero = a; }
+    // The refutation count is kept too: a peer change used to clear it, so the published count read 0.
+    void reset() {
+        const bool a = assumeZero;
+        const uint32_t n = refutations;
+        memset(this, 0, sizeof(*this));
+        assumeZero = a;
+        refutations = n;
+    }
     // Whether the entry for a time is known: calibrated, or assumed at offset 0 and not refuted.
     bool known() const { return calibrated || (assumeZero && !refuted); }
     uint8_t entryOffset() const { return calibrated ? offset : 0; }
@@ -119,11 +131,21 @@ struct PeerSchedule {
         for (unsigned k = 0; k < kPeerSeqEntries; ++k) n += channels[k] == ourChannel;
         return n;
     }
-    void clearEvidence() {
-        memset(bins, 0, sizeof(bins));
-        binFrames = checkedFrames = awayFrames = 0;
+    void clearChecks() {
+        checkedFrames = awayFrames = 0;
         multipleAwayEntries = false;
     }
+    void clearBins() {
+        memset(bins, 0, sizeof(bins));
+        binFrames = 0;
+    }
+    void clearEvidence() {
+        clearBins();
+        clearChecks();
+    }
+    // The checked frames say the timing is wrong. A single RX burst can distort timing, so contradictions are
+    // required across entries.
+    bool contradicted() const { return checkedFrames >= 200 && multipleAwayEntries && awayFrames * 10 > checkedFrames; }
     void invalidate() {
         valid = false;
         if (calibrated) ++decalibrations;
@@ -151,6 +173,17 @@ struct PeerSchedule {
                 eawUS - into <= kPeerPhaseJumpUS;
             if (!nearBoundary && !justBefore)
                 invalidate();
+        }
+        if (refuted && nowUS >= refutedUS && nowUS - refutedUS >= uint64_t(kPeerSeqEntries) * eawUS) {
+            // Judged on the whole sequence. 300 frames of a bulk send are 17 ms, and an offset that fits those few
+            // entries by chance would bring back a wrong schedule.
+            if (!contradicted())
+                refuted = false;
+            else if (binFrames >= kPeerCalibrateFrames)
+                calibrate();  // Another offset, if one fits. Otherwise another sequence.
+            refutedUS = nowUS;
+            if (!calibrated)
+                clearEvidence();
         }
         memcpy(channels, s.channels, sizeof(channels));
         ourChannel = channel;
@@ -189,7 +222,7 @@ struct PeerSchedule {
         if (into < kPeerEdgeUS || eawUS - into < kPeerEdgeUS) return;
         const bool elsewhere = heardOn && heardOn != ourChannel;
         if (elsewhere && !known()) return;
-        if (known()) {
+        if (known() || refuted) {
             ++checkedFrames;
             const bool where = elsewhere ? channels[(eaw + entryOffset()) % kPeerSeqEntries] == heardOn :
                 presentInEntry(eaw);
@@ -198,23 +231,22 @@ struct PeerSchedule {
                 lastAwayEntry = eaw;
                 ++awayFrames;
             }
-            // A single RX burst can distort timing. Require contradictions across entries.
-            if (checkedFrames >= 200 && multipleAwayEntries && awayFrames * 10 > checkedFrames) {
+            if (known() && contradicted()) {
                 if (calibrated) ++decalibrations;
                 else ++refutations;
                 calibrated = false;
                 refuted = true;
+                refutedUS = t;
                 clearEvidence();
                 return;
-            } else if (checkedFrames >= 400) {
-                checkedFrames = awayFrames = 0;
-                multipleAwayEntries = false;
+            } else if (known() && checkedFrames >= 400) {
+                clearChecks();
             }
         }
         if (!calibrated && !elsewhere) {
-            if (binFrames >= 4096) clearEvidence();
+            if (!refuted && binFrames >= 4096) clearBins();
             ++bins[eaw % kPeerSeqEntries];
-            if (++binFrames >= kPeerCalibrateFrames) calibrate();
+            if (++binFrames >= kPeerCalibrateFrames && !refuted) calibrate();
         }
     }
     // Picks the offset where the fewest of the peer's frames fall in entries that say it's away.

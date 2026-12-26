@@ -33,6 +33,9 @@ template <typename State, unsigned N> struct TransmitterStates {
         if (victim->used)
             ++replaced;
         memset(victim, 0, sizeof(*victim));
+        // Sequence 0 is a valid 802.11 sequence number, so start outside the 12-bit space.
+        for (auto &seq : victim->state.last_seq)
+            seq = 0xffffU;
         memcpy(victim->addr, addr, 6);
         victim->used = true;
         victim->lastUse = ++clock;

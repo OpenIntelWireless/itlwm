@@ -122,6 +122,7 @@
 #include "ItlIwm.hpp"
 #include "rs.h"
 #include <FwData.h>
+#include <FirmwareStart.hpp>
 
 uint8_t ItlIwm::
 iwm_lookup_cmd_ver(struct iwm_softc *sc, uint8_t grp, uint8_t cmd)
@@ -987,7 +988,7 @@ int ItlIwm::
 iwm_load_firmware(struct iwm_softc *sc, enum iwm_ucode_type ucode_type)
 {
     XYLog("%s\n", __FUNCTION__);
-    int err/*, w*/;
+    int err;
     
     sc->sc_uc.uc_intr = 0;
     
@@ -999,11 +1000,14 @@ iwm_load_firmware(struct iwm_softc *sc, enum iwm_ucode_type ucode_type)
     if (err)
         return err;
     
-    /* wait for the firmware to load */
-//    for (w = 0; !sc->sc_uc.uc_intr && w < 10; w++) {
-//        err = tsleep_nsec(&sc->sc_uc, 0, "iwmuc", MSEC_TO_NSEC(100));
-//    }
-    err = tsleep_nsec(&sc->sc_uc, 0, "iwmuc", SEC_TO_NSEC(1));
+    // Wait for the firmware to report in, in short steps: tsleep_nsec takes the time in an int, which holds only
+    // 2.1 seconds, and a report that arrives before the sleep starts wakes nobody.
+    for (unsigned waited = 0; !sc->sc_uc.uc_intr && waited < FirmwareStart::kAliveTimeoutMs; waited += 100)
+        err = tsleep_nsec(&sc->sc_uc, 0, "iwmuc", MSEC_TO_NSEC(100));
+    if (sc->sc_uc.uc_intr)
+        err = 0;
+    else if (!err)
+        err = EWOULDBLOCK;
     if (err || !sc->sc_uc.uc_ok)
         XYLog("%s: could not load firmware\n", DEVNAME(sc));
     

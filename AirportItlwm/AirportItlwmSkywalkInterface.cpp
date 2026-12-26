@@ -437,6 +437,8 @@ IOReturn AirportItlwmSkywalkInterface::
 setCIPHER_KEY(struct apple80211_key *key)
 {
 #ifdef AIRPORT_WCL
+    if (!canUseCommandGate())
+        return kIOReturnNotReady;
     return _fCommandGate->runAction(wclCommand, this, reinterpret_cast<void *>(8), key);
 #else
     // Used on Sonoma, which has no WCL. Never log key material, and check every caller length and
@@ -865,6 +867,8 @@ getRSN_IE(struct apple80211_rsn_ie_data *data)
     if (!data)     // audit P-V03
         return kIOReturnBadArgument;
 #ifdef AIRPORT_WCL
+    if (!canUseCommandGate())
+        return kIOReturnNotReady;
     return _fCommandGate->runAction(wclCommand, this, reinterpret_cast<void *>(10), data);
 #elif defined(USE_APPLE_SUPPLICANT)
     struct ieee80211com *ic = fHalService->get80211Controller();
@@ -890,6 +894,8 @@ IOReturn AirportItlwmSkywalkInterface::
 setRSN_IE(struct apple80211_rsn_ie_data *data)
 {
 #ifdef AIRPORT_WCL
+    if (!canUseCommandGate())
+        return kIOReturnNotReady;
     return _fCommandGate->runAction(wclCommand, this, reinterpret_cast<void *>(9), data);
 #elif defined(USE_APPLE_SUPPLICANT)
     struct ieee80211com *ic = fHalService->get80211Controller();

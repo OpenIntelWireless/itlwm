@@ -8,8 +8,50 @@
 namespace ItlAWDL {
 
 // When to set up the agreement: once the peer has acknowledged our answer to its own request (it can receive from
-// us), or once a bulk send to it has started.
-inline bool baTxShouldStart(bool accepted, bool bulkToPeer) { return accepted || bulkToPeer; }
+// us), once a bulk send to it has started, or once anything was sent to it lately. The last one is for a device that
+// ignores plain data frames: its first packet (a TCP SYN) went unanswered, so it never asked and no bulk send could
+// start (#113, #160). A new agreement also resets the peer's numbering for the TID, whatever it held before.
+inline bool baTxShouldStart(bool accepted, bool bulkToPeer, bool sentLately = false)
+{
+    return accepted || bulkToPeer || sentLately;
+}
+
+constexpr uint64_t kBaSentLatelyUS = 5000000;   // longer than the 1 s before TCP repeats an unanswered SYN
+// sentUS: the last unicast data frame to the peer (driver uptime, 0 = none).
+inline bool baSentLately(uint64_t sentUS, uint64_t now)
+{
+    return sentUS && sentUS <= now && now - sentUS <= kBaSentLatelyUS;
+}
+
+// Whether a unicast frame under 1,200 bytes, outside a bulk send, goes through the agreement with its peer (QoS data
+// on the peer's own queue) or singly on the listener's queue as a plain data frame. Further slots always used the
+// agreement; slot 0 sent short frames singly unless its queue was in use, so an iPhone that had agreed still got its
+// SYN-ACKs as plain data (#113, #160). Not during a real-time session with the peer (Continuity Camera, Sidecar): a
+// frame on the agreement's queue lets the driver pause that queue while the peer is away, and the pause holds every
+// frame for the peer, llw0's too. There, and for llw0's own frames, the old rule stays.
+struct ShortFrameView {
+    bool agreed;       // the agreement is up and its queue usable
+    bool queueInUse;   // the queue holds frames or took one just now: a frame sent singly could overtake them
+    bool keepOrder;    // off with -itlawdlcoexnoorder
+    bool lowLatency;   // from llw0
+    bool realTime;     // macOS reports a real-time session with the peer, or an llw0 frame went to it lately
+    bool plainShort;   // -itlawdlplainshort: the old rule, for comparison
+};
+inline bool shortFrameUsesAgreement(const ShortFrameView &v)
+{
+    if (!v.agreed)
+        return false;
+    if (v.queueInUse && v.keepOrder)
+        return true;
+    return !v.lowLatency && !v.realTime && !v.plainShort;
+}
+
+// How long an llw0 frame counts as a running real-time stream, for a session macOS didn't report.
+constexpr uint64_t kLowLatencyRecentUS = 1000000;
+inline bool lowLatencyRecent(uint64_t sentUS, uint64_t now)
+{
+    return sentUS && sentUS <= now && now - sentUS < kLowLatencyRecentUS;
+}
 
 // One pass of the asking state: what to do now, in this order.
 enum class BaAskStep : uint8_t {

@@ -13,6 +13,7 @@
 */
 
 #include "ItlIwm.hpp"
+#include <pexpert/pexpert.h>
 
 #define super ItlHalService
 OSDefineMetaClassAndStructors(ItlIwm, ItlHalService)
@@ -71,6 +72,13 @@ detach(IOPCIDevice *device)
 bool ItlIwm::
 attach(IOPCIDevice *device)
 {
+    {
+        int dummy, level;
+        if (PE_parse_boot_argn("itlwm_debug", &level, sizeof(level)))
+            iwm_debug = level;
+        else if (PE_parse_boot_argn("-itlwmdebug", &dummy, sizeof(dummy)))
+            iwm_debug = 1;
+    }
     pci.pa_tag = device;
     pci.workloop = getMainWorkLoop();
 #ifdef AIRPORT_VTD

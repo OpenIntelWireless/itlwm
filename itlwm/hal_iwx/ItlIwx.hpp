@@ -498,6 +498,7 @@ public:
     void   awdlCoexDataPump(struct iwx_softc *, unsigned budget = ~0U);
     void   awdlAirtimeSample(struct iwx_softc *);
     void   awdlCoexBaHandle(struct iwx_softc *);
+    void   awdlCoexTellDropped(struct iwx_softc *, uint64_t);
     int    awdlCoexBaRemovePeer(struct iwx_softc *, ItlAWDL::PeerSlot &);
     int    awdlCoexBaRemoveAllPeers(struct iwx_softc *);
     int    awdlCoexBaAddPeer(struct iwx_softc *, ItlAWDL::PeerSlot &, const uint8_t *);

@@ -41,6 +41,7 @@ constexpr VerifiedBuild kVerifiedBuilds[] = {
     {"23J520", "xnu-10063.141.1.712.16~1/RELEASE_X86_64"},   // macOS 14.8.7 (installer's KC)
     {"23J620", "xnu-10063.141.1.713.39~1/RELEASE_X86_64"},   // macOS 14.8.8 (installer's KC; 14.8.9's kernel)
     {"23J631", "xnu-10063.141.1.713.39~1/RELEASE_X86_64"},   // macOS 14.8.9
+    {"23J643", "xnu-10063.141.1.713.39~1/RELEASE_X86_64"},   // macOS 14.8.10 (installer's KC; 14.8.9's kernel)
 };
 #elif defined(__MAC_15_2) && __IO80211_TARGET == __MAC_15_2
 #define ITL_AWDL_GUARD_SEQUOIA 1
@@ -55,6 +56,7 @@ constexpr VerifiedBuild kVerifiedBuilds[] = {
     {"24H232", "xnu-11417.140.69.713.47~2/RELEASE_X86_64"},   // macOS 15.8.2
     {"24H241", "xnu-11417.140.69.713.47~2/RELEASE_X86_64"},   // macOS 15.8.3
     {"24H326", "xnu-11417.140.69.714.21~3/RELEASE_X86_64"},   // macOS 15.8.4
+    {"24H350", "xnu-11417.140.69.714.21~3/RELEASE_X86_64"},   // macOS 15.8.5 (installer's KC; 15.8.4's kernel)
 };
 // Later 15.8.x updates: same kernel train, not checked offline.
 constexpr const char *kExpectedKernelPrefix = "xnu-11417.140.69.71";
@@ -71,6 +73,7 @@ constexpr VerifiedBuild kVerifiedBuilds[] = {
     {"25G424", "xnu-12377.161.15.702.20~2/RELEASE_X86_64"},   // macOS 26.7.4 (check-my-mac report)
     {"25G429", "xnu-12377.161.15.702.20~3/RELEASE_X86_64"},   // macOS 26.7.4 (ForbiddenItlwm 0.8.0-alpha.1 list)
     {"25G450", "xnu-12377.161.15.702.20~3/RELEASE_X86_64"},   // macOS 26.7.5
+    {"25G5511b", "xnu-12377.161.15.703.7~3/RELEASE_X86_64"},  // macOS 26.7.5 beta (check-my-mac report)
 };
 #endif
 
